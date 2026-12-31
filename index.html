@@ -546,6 +546,19 @@
         var music = (function () {
           var song = document.getElementById("song");
           var wantOn = false;
+          var starting = false;
+          /* Saat halaman diekspor jadi satu file HTML (mis. GitHub Pages),
+             lagu tersemat sebagai data URI. Kalau MIME-nya
+             application/octet-stream, Chrome desktop menolaknya sebagai
+             sumber audio (diam saja), jadi betulkan jadi audio/mpeg
+             sebelum diputar. Di versi biasa src-nya file assets/, tidak
+             tersentuh perbaikan ini. */
+          try {
+            var rawSrc = song.getAttribute("src") || "";
+            if (/^data:(application\/octet-stream|binary\/octet-stream)?[;,]/i.test(rawSrc)) {
+              song.src = rawSrc.replace(/^data:[^;,]*/i, "data:audio/mpeg");
+            }
+          } catch (e) {}
           function syncBtn() {
             var on = !song.paused;
             musicBtn.classList.toggle("playing", on);
@@ -555,10 +568,24 @@
           }
           function start() {
             wantOn = true;
+            song.muted = false;
             song.volume = 0.9;
-            if (song.error || song.readyState === 0) song.load();
+            if (!song.paused || starting) { syncBtn(); return true; }
+            /* load() hanya kalau benar-benar error / belum ada sumber.
+               Memanggilnya saat file sedang diunduh (readyState 0)
+               membatalkan play() yang menunggu data di Chrome desktop,
+               jadi ketukan berikutnya tidak boleh mengulang load(). */
+            if (song.error || song.networkState === 0) song.load();
+            starting = true;
             var promise = song.play();
-            if (promise && promise.catch) promise.catch(function () { syncBtn(); });
+            if (promise && promise.then) {
+              promise.then(
+                function () { starting = false; syncBtn(); },
+                function () { starting = false; syncBtn(); }
+              );
+            } else {
+              starting = false;
+            }
             syncBtn();
             return true;
           }
@@ -570,6 +597,11 @@
           song.addEventListener("playing", syncBtn);
           song.addEventListener("pause", syncBtn);
           song.addEventListener("error", syncBtn);
+          /* Kalau play() pertama keburu ditolak sebelum data siap,
+             coba lagi begitu lagu bisa diputar (selama memang mau nyala). */
+          song.addEventListener("canplay", function () {
+            if (wantOn && song.paused && !starting) start();
+          });
           return {
             start: start,
             stop: stop,
